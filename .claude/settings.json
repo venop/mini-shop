@@ -33,11 +33,8 @@
       "PowerShell(git rm *)",
       "PowerShell(git clean *)",
       "Edit(.claude/settings.json)",
-      "Write(.claude/settings.json)",
       "Edit(.claude/settings.local.json)",
-      "Write(.claude/settings.local.json)",
-      "Edit(.claude/hooks/**)",
-      "Write(.claude/hooks/**)"
+      "Edit(.claude/hooks/**)"
     ],
     "deny": [
       "Read(//c/Users/kjo19/ai-qa-regression/**)",

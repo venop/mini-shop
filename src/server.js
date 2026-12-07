@@ -162,6 +162,11 @@ export function createServer({ testMode = false } = {}) {
       if (!isNonNegInt(body.productId) || !isNonNegInt(body.stock)) throw badRequest('productId와 stock은 0 이상의 정수여야 합니다');
       return send(res, 200, { ok: true, product: shop.testSetStock(body.productId, body.stock) });
     }
+    if (p === '/test/price') {
+      if (!isNonNegInt(body.productId)) throw badRequest('productId는 0 이상의 정수여야 합니다');
+      if (!Number.isInteger(body.price) || body.price < 1 || body.price > 1000000) throw badRequest('price는 1~1,000,000 사이의 정수여야 합니다');
+      return send(res, 200, { ok: true, product: shop.testSetPrice(body.productId, body.price) });
+    }
     if (p === '/test/points') {
       if (typeof body.email !== 'string' || !isNonNegInt(body.points)) throw badRequest('email은 문자열, points는 0 이상의 정수여야 합니다');
       return send(res, 200, { ok: true, ...shop.testSetPoints(body.email, body.points) });

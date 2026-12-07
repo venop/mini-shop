@@ -572,6 +572,12 @@ export function testSetStock(productId, stock) {
   return productView(p);
 }
 
+export function testSetPrice(productId, price) {
+  const p = getProduct(productId);
+  p.price = price;
+  return productView(p);
+}
+
 export function testSetPoints(email, points) {
   const user = findUserByEmail(email);
   if (!user) throw new ShopError(404, '계정을 찾을 수 없습니다', 'USER_NOT_FOUND');

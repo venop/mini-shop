@@ -114,7 +114,7 @@ npm start
 
 ### `POST /test/reset`
 
-모든 데이터를 초기 상태로 되돌린다. 상품 재고, 계정 포인트·쿠폰, 장바구니, 주문, 주문서, 주문 번호 일련번호가 모두 대상이다. 고정 시각도 해제해 실제 시각으로 돌아간다.
+모든 데이터를 초기 상태로 되돌린다. 상품 재고·가격, 계정 포인트·쿠폰, 장바구니, 주문, 주문서, 주문 번호 일련번호가 모두 대상이다. 고정 시각도 해제해 실제 시각으로 돌아간다.
 
 ```bash
 curl -X POST http://localhost:3000/test/reset
@@ -138,6 +138,26 @@ curl -X POST http://localhost:3000/test/stock -H "Content-Type: application/json
 ```
 
 응답: `{"ok": true, "product": {"id": 8, "name": "가죽 카드지갑", "stock": 0, "soldOut": true, "maxQty": 0, ...}}`
+
+### `POST /test/price`
+
+상품 가격을 지정한 값으로 바꾼다. (v1.1에서 추가)
+
+| 필드 | 형식 | 설명 |
+| --- | --- | --- |
+| `productId` | 정수 | 상품 id (1~20) |
+| `price` | 1~1,000,000 사이의 정수 | 바꿀 가격(원) |
+
+```bash
+curl -X POST http://localhost:3000/test/price -H "Content-Type: application/json" -d "{\"productId\": 15, \"price\": 1}"
+```
+
+응답: `{"ok": true, "product": {"id": 15, "name": "극세사 수건", "price": 1, "stock": 200, ...}}`
+
+- 바꾼 가격은 상품 목록·상세와 장바구니 상품 합계에 바로 반영된다.
+- 이미 만든 주문의 금액은 바뀌지 않는다.
+- `/test/reset`을 하면 초기 가격으로 돌아간다.
+- 범위를 벗어나거나 정수가 아닌 값(예: `0`, `1000001`, `1.5`, `"1000"`)은 `400`, 없는 상품은 `404`로 거절한다.
 
 ### `POST /test/points`
 

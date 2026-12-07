@@ -12,7 +12,7 @@ test('[6장] TEST_MODE가 아니면 /test/* 가 없다', async () => {
   const off = await startServer({ testMode: false });
   try {
     const c = client(off.base);
-    for (const p of ['/test/reset', '/test/stock', '/test/points', '/test/coupons', '/test/clock']) {
+    for (const p of ['/test/reset', '/test/stock', '/test/points', '/test/coupons', '/test/clock', '/test/price']) {
       assert.equal((await c.post(p, {})).status, 404, p);
     }
   } finally {
@@ -55,6 +55,41 @@ test('[6장] /test/stock, /test/points 와 입력 검증', async () => {
   assert.deepEqual([r.status, r.data.points], [200, 12345]);
   assert.equal((await tc.post('/test/points', { email: 'x@y.z', points: 1 })).status, 404);
   assert.equal((await tc.post('/test/points', { email: ACCOUNTS.fresh.email, points: '1' })).status, 400);
+});
+
+test('[6장] /test/price 는 상품 가격을 바꾸고 입력을 검증한다', async () => {
+  let r = await tc.post('/test/price', { productId: 15, price: 1 });
+  assert.equal(r.status, 200);
+  assert.deepEqual([r.data.product.id, r.data.product.price], [15, 1]);
+  assert.equal((await tc.get('/api/products/15')).data.price, 1);
+  r = await tc.post('/test/price', { productId: 11, price: 1000000 });
+  assert.deepEqual([r.status, r.data.product.price], [200, 1000000]);
+  for (const price of [0, 1000001, -1, 1.5, '1000', null]) {
+    assert.equal((await tc.post('/test/price', { productId: 1, price })).status, 400, String(price));
+  }
+  assert.equal((await tc.post('/test/price', { productId: 1 })).status, 400);
+  assert.equal((await tc.post('/test/price', { productId: '1', price: 100 })).status, 400);
+  assert.equal((await tc.post('/test/price', { productId: 999, price: 100 })).status, 404);
+  assert.equal((await tc.get('/api/products/1')).data.price, 12000, '실패한 요청은 가격을 바꾸지 않는다');
+});
+
+test('[6장] /test/price 는 장바구니에 바로 반영되고 기존 주문 금액은 그대로이며 reset 으로 돌아간다', async () => {
+  const c = await loggedIn(srv.base, ACCOUNTS.normal);
+  const { token } = await prepareCheckout(c, [[1, 2]]);
+  const order = (await c.post('/api/orders', { token })).data.order;
+  assert.deepEqual([order.items[0].price, order.subtotal], [12000, 24000]);
+
+  await c.post('/api/cart', { productId: 1, qty: 3 });
+  await tc.post('/test/price', { productId: 1, price: 12345 });
+  const cart = (await c.get('/api/cart')).data;
+  assert.deepEqual([cart.items[0].price, cart.items[0].lineTotal, cart.subtotal], [12345, 37035, 37035]);
+
+  const detail = (await c.get(`/api/orders/${order.orderNo}`)).data;
+  assert.deepEqual([detail.items[0].price, detail.items[0].lineTotal, detail.subtotal, detail.total], [12000, 24000, 24000, order.total]);
+  assert.equal((await c.get('/api/orders')).data.orders[0].total, order.total);
+
+  await tc.post('/test/reset');
+  assert.equal((await tc.get('/api/products/1')).data.price, 12000);
 });
 
 test('[6장] /test/coupons 는 종류와 만료일을 지정해 지급한다', async () => {
