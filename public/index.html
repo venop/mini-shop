@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>mini-shop</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#/products">mini-shop</a>
+    <nav id="nav">
+      <a href="#/products" data-nav="products">상품 목록</a>
+      <a href="#/cart" data-nav="cart">장바구니</a>
+      <a href="#/orders" data-nav="orders">주문 내역</a>
+      <a href="#/me" data-nav="me">내 정보</a>
+      <span id="session-area"></span>
+    </nav>
+  </header>
+  <main id="app" aria-live="polite"></main>
+  <div id="modal-root"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

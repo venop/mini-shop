@@ -1,0 +1,15 @@
+{
+  "name": "mini-shop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "실습 4 테스트 대상 쇼핑몰 서비스",
+  "type": "module",
+  "engines": {
+    "node": ">=22.9"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/index.js",
+    "test": "node --test --test-concurrency=1 test/",
+    "test:ui": "node scripts/ui-smoke.mjs"
+  }
+}
