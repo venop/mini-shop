@@ -295,11 +295,6 @@ async function renderCart(notice) {
 
 // ───────── P-05 주문서 ─────────
 
-function pointsProvided(v) {
-  const t = String(v ?? '').trim();
-  return t !== '' && !/^0+$/.test(t);
-}
-
 async function renderCheckout() {
   const open = await api('POST', '/api/checkout');
   if (!open.ok) {
@@ -317,7 +312,7 @@ async function renderCheckout() {
     </table>
     <div class="card">
       <h2>쿠폰</h2>
-      <p class="muted">쿠폰과 포인트 중 하나만 사용할 수 있습니다.</p>
+      <p class="muted">쿠폰과 포인트를 함께 쓸 수 있습니다. 쿠폰이 먼저 적용되고, 남은 금액에 포인트를 쓸 수 있습니다.</p>
       <div id="coupon-list"></div>
       <div id="coupon-error"></div>
     </div>
@@ -343,13 +338,12 @@ async function renderCheckout() {
 
   function paint() {
     const q = st.quote;
-    const pointsOn = pointsProvided(st.points);
     const couponOn = st.couponId !== null;
 
-    const noneOpt = `<label class="coupon-option"><input type="radio" name="coupon" value="" ${!couponOn ? 'checked' : ''} ${pointsOn ? 'disabled' : ''}> 사용 안 함</label>`;
+    const noneOpt = `<label class="coupon-option"><input type="radio" name="coupon" value="" ${!couponOn ? 'checked' : ''}> 사용 안 함</label>`;
     document.getElementById('coupon-list').innerHTML = noneOpt + (q.coupons.length === 0 ? '<p class="muted">보유한 쿠폰이 없습니다.</p>' : q.coupons.map((c) => `
       <label class="coupon-option ${c.usable ? '' : 'dim'}" data-coupon-id="${c.id}">
-        <input type="radio" name="coupon" value="${c.id}" ${st.couponId === c.id ? 'checked' : ''} ${!c.usable || pointsOn ? 'disabled' : ''}>
+        <input type="radio" name="coupon" value="${c.id}" ${st.couponId === c.id ? 'checked' : ''} ${!c.usable ? 'disabled' : ''}>
         ${esc(c.name)} · ${esc(c.description)} · 최소 주문 ${won(c.minSubtotal)} · ${esc(c.expiresOn)}까지
         ${c.usable ? '' : `<span class="reason">(${esc(c.reason)})</span>`}
       </label>`).join(''));
@@ -362,8 +356,6 @@ async function renderCheckout() {
     document.getElementById('coupon-error').innerHTML = q.couponError ? `<div class="inline-error">${esc(q.couponError)}</div>` : '';
 
     document.getElementById('points-info').textContent = `보유 ${pt(q.heldPoints)} · 사용 한도 ${pt(q.pointLimit)} · ${pt(q.pointMin)} 이상부터 사용`;
-    pointsInput.disabled = couponOn;
-    document.getElementById('points-all').disabled = couponOn;
     document.getElementById('points-error').innerHTML = q.pointsError ? `<div class="inline-error" role="alert">${esc(q.pointsError)}</div>` : '';
 
     document.getElementById('amounts').innerHTML = `
@@ -375,7 +367,7 @@ async function renderCheckout() {
       <tr><td>적립 예정 포인트</td><td id="amt-earn">${pt(q.earnPoints)}</td></tr>`;
     document.getElementById('shipping-notice').innerHTML = q.freeShippingRemaining > 0
       ? msg('info', `${Number(q.freeShippingRemaining).toLocaleString('ko-KR')}원 더 담으면 무료 배송`) : '';
-    document.getElementById('order-error').innerHTML = q.error ? msg('error', q.error) : '';
+    document.getElementById('order-error').innerHTML = '';
     orderBtn.disabled = st.submitting || st.pending || !q.canOrder;
   }
 

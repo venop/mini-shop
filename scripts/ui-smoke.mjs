@@ -112,7 +112,7 @@ try {
     await waitFor(`document.querySelector('#add-msg .msg.ok')`, 'added7');
     await go('#/cart');
     await waitFor(`document.getElementById('subtotal')?.textContent === '54,000원'`, 'subtotal');
-    const notice = await ev(`return document.body.textContent.includes('30,000원 이상 구매 시 무료 배송');`);
+    const notice = await ev(`return document.body.textContent.includes('40,000원 이상 구매 시 무료 배송');`);
     if (!notice) throw new Error('무료 배송 문구 없음');
   });
 
@@ -121,30 +121,30 @@ try {
     await waitFor(`document.getElementById('subtotal')?.textContent === '30,000원'`, 'subtotal2');
   });
 
-  await check('ORD-01/B-06 주문서: 쿠폰 선택 시 포인트 비활성, 금액 재계산', async () => {
+  await check('ORD-01/v2 주문서: 쿠폰을 골라도 포인트 입력 가능, 금액 재계산', async () => {
     await go('#/checkout');
-    await waitFor(`document.getElementById('amt-total')?.textContent === '30,000원'`, 'checkout');
+    await waitFor(`document.getElementById('amt-total')?.textContent === '33,000원'`, 'checkout');
     await ev(`const r = document.querySelector('input[name="coupon"][value="2"]'); r.checked = true; r.dispatchEvent(new Event('change')); return true;`);
-    await waitFor(`document.getElementById('amt-coupon')?.textContent === '-3,000원' && document.getElementById('amt-total').textContent === '27,000원'`, 'coupon applied');
+    await waitFor(`document.getElementById('amt-coupon')?.textContent === '-3,000원' && document.getElementById('amt-total').textContent === '30,000원'`, 'coupon applied');
     const dis = await ev(`return [document.getElementById('points').disabled, document.getElementById('points-all').disabled];`);
-    if (!dis[0] || !dis[1]) throw new Error(JSON.stringify(dis));
+    if (dis[0] || dis[1]) throw new Error(JSON.stringify(dis));
   });
 
-  await check('B-06/PNT-04 포인트 입력 시 쿠폰 비활성, 범위 밖이면 이유·주문 버튼 비활성', async () => {
-    await ev(`const r = document.querySelector('input[name="coupon"][value=""]'); r.checked = true; r.dispatchEvent(new Event('change')); return true;`);
-    await waitFor(`!document.getElementById('points').disabled && document.getElementById('amt-coupon').textContent === '-0원'`, 'coupon cleared');
+  await check('v2/PNT-04 쿠폰과 포인트 함께 입력, 범위 밖이면 이유·주문 버튼 비활성', async () => {
     await ev(`const p = document.getElementById('points'); p.value = '500'; p.dispatchEvent(new Event('input')); return true;`);
     await waitFor(`document.getElementById('points-error').textContent.includes('최소 1,000P')`, 'min error');
-    const st = await ev(`return [document.getElementById('order-btn').disabled, [...document.querySelectorAll('input[name="coupon"]')].every(r => r.disabled)];`);
-    if (!st[0] || !st[1]) throw new Error(JSON.stringify(st));
+    const st = await ev(`return [document.getElementById('order-btn').disabled, document.querySelector('input[name="coupon"][value="2"]').disabled, document.querySelector('input[name="coupon"][value="2"]').checked];`);
+    if (!st[0] || st[1] || !st[2]) throw new Error(JSON.stringify(st));
   });
 
-  await check('PNT-03/SHP-02 전액 사용, 무료 배송 남은 금액 표시 없음(30,000원)', async () => {
+  await check('PNT-03/SHP-02 쿠폰 적용 후 전액 사용, 무료 배송까지 남은 금액(40,000원 기준)', async () => {
     await ev(`document.getElementById('points-all').click(); return true;`);
     await waitFor(`document.getElementById('points').value === '5000' && document.getElementById('amt-points').textContent === '-5,000원'`, 'all points');
     await waitFor(`!document.getElementById('order-btn').disabled`, 'order enabled');
+    const total = await text('#amt-total');
+    if (total !== '25,000원') throw new Error(total);
     const ship = await ev(`return document.getElementById('shipping-notice').textContent;`);
-    if (ship) throw new Error(ship);
+    if (!ship.includes('10,000원 더 담으면 무료 배송')) throw new Error(ship);
   });
 
   let orderNo;
@@ -155,7 +155,7 @@ try {
     orderNo = await text('#order-no');
     if (!/^ORD-\d{8}-\d{4}$/.test(orderNo)) throw new Error(orderNo);
     const earn = await text('#order-earn');
-    if (earn !== '250P') throw new Error(earn);
+    if (earn !== '220P') throw new Error(earn);
   });
 
   await check('HIS-01 주문 내역 목록', async () => {
@@ -171,7 +171,7 @@ try {
     await ev(`document.getElementById('cancel-btn').click(); return true;`);
     await waitFor(`document.getElementById('restore-points')`, 'modal');
     const info = await ev(`return [document.getElementById('restore-coupon').textContent, document.getElementById('restore-points').textContent];`);
-    if (info[0] !== '없음' || info[1] !== '5,000P') throw new Error(JSON.stringify(info));
+    if (info[0] !== '정률 쿠폰' || info[1] !== '5,000P') throw new Error(JSON.stringify(info));
     await ev(`document.getElementById('cancel-confirm').click(); return true;`);
     await waitFor(`document.getElementById('order-status')?.textContent === '취소됨'`, 'cancelled');
     if (await ev(`return !!document.getElementById('cancel-btn');`)) throw new Error('취소 버튼이 남아 있음');

@@ -202,40 +202,141 @@ test('[SPEC-PNT-05] 적립 예정 = (상품 합계 − 쿠폰 − 포인트) × 
   assert.equal((await c.get('/api/me')).data.points, 5000 - 1999, '주문 때는 적립되지 않는다');
 });
 
-test('[4장][B-06] 쿠폰과 포인트를 함께 보내면 거절', async () => {
-  const c = await loggedIn(srv.base, ACCOUNTS.normal);
-  const co = await prepareCheckout(c, [[2, 1]]);
+// ───────── v2: 쿠폰·포인트 함께 사용 ─────────
+
+test('[v2 4장] 쿠폰과 포인트를 함께 쓸 수 있고 쿠폰이 먼저 적용된다', async () => {
+  const c = await loggedIn(srv.base, ACCOUNTS.normal); // 5,000P
+  const co = await prepareCheckout(c, [[2, 1]]); // 45,000
   const q = (await quote(c, co.token, { couponId: FIXED, points: 1000 })).data;
-  assert.equal(q.error, '쿠폰과 포인트는 함께 사용할 수 없습니다');
-  assert.equal(q.canOrder, false);
+  assert.equal(q.error, undefined);
+  assert.deepEqual([q.couponDiscount, q.pointsUsed, q.shippingFee, q.total, q.canOrder], [3000, 1000, 0, 41000, true]);
+  assert.equal(q.pointLimit, 21000);
   const r = await c.post('/api/orders', { token: co.token, couponId: FIXED, points: 1000 });
+  assert.equal(r.status, 201);
+  assert.deepEqual([r.data.order.couponDiscount, r.data.order.pointsUsed, r.data.order.total], [3000, 1000, 41000]);
+  const me = (await c.get('/api/me')).data;
+  assert.equal(me.points, 4000);
+  assert.ok(!me.coupons.some((k) => k.id === FIXED));
+});
+
+test('[v2 SPEC-PNT-02·03] 한도는 쿠폰 할인 후 금액의 50%, 쿠폰이 없으면 v1.1과 같다', async () => {
+  const c = await loggedIn(srv.base, ACCOUNTS.normal);
+  await tc.post('/test/points', { email: ACCOUNTS.normal.email, points: 50000 });
+  const co = await prepareCheckout(c, [[2, 1]]); // 45,000
+  assert.equal(co.pointLimit, 22500);
+  let q = (await quote(c, co.token, { couponId: RATE })).data; // 4,500 할인 → 40,500 → 20,250
+  assert.equal(q.pointLimit, 20250);
+  assert.equal(q.maxUsablePoints, 20250);
+  assert.equal((await quote(c, co.token, { couponId: RATE, points: 20250 })).data.pointsError, null);
+  q = (await quote(c, co.token, { couponId: RATE, points: 20251 })).data;
+  assert.equal(q.pointsError, '사용 한도 초과');
+  assert.equal(q.canOrder, false);
+});
+
+test('[v2 쿠폰 변경] 포인트를 입력한 뒤 쿠폰을 고르면 한도를 다시 계산하고 입력은 그대로 둔다', async () => {
+  const c = await loggedIn(srv.base, ACCOUNTS.normal);
+  await tc.post('/test/points', { email: ACCOUNTS.normal.email, points: 50000 });
+  const co = await prepareCheckout(c, [[7, 1], [15, 2]]); // 20,000
+  let q = (await quote(c, co.token, { points: 10000 })).data;
+  assert.deepEqual([q.pointLimit, q.pointsUsed, q.pointsError], [10000, 10000, null]);
+  q = (await quote(c, co.token, { couponId: FIXED, points: 10000 })).data;
+  assert.deepEqual([q.couponDiscount, q.pointLimit, q.pointsError, q.canOrder], [3000, 8500, '사용 한도 초과', false]);
+  const r = await c.post('/api/orders', { token: co.token, couponId: FIXED, points: 10000 });
   assert.equal(r.status, 400);
-  assert.equal(r.data.error, '쿠폰과 포인트는 함께 사용할 수 없습니다');
-  const ok = await c.post('/api/orders', { token: co.token, couponId: FIXED, points: '0' });
-  assert.equal(ok.status, 201);
+  assert.equal(r.data.error, '포인트를 사용할 수 없습니다 (사용 한도 초과)');
+});
+
+test('[v2 B-08] 쿠폰이 실패하면 포인트는 확인하지 않고 쿠폰 오류만 표시한다', async () => {
+  const c = await loggedIn(srv.base, ACCOUNTS.normal); // 5,000P
+  const co = await prepareCheckout(c, [[2, 1]]);
+  const r = await c.post('/api/orders', { token: co.token, couponId: 999, points: 9999 });
+  assert.equal(r.status, 400);
+  assert.equal(r.data.error, '쿠폰을 사용할 수 없습니다 (보유하지 않은 쿠폰)');
+});
+
+test('[v2 SPEC-PNT-05] 적립 예정은 쿠폰과 포인트를 함께 뺀 금액의 1%', async () => {
+  const c = await loggedIn(srv.base, ACCOUNTS.normal);
+  const co = await prepareCheckout(c, [[2, 1]]); // 45,000
+  const q = (await quote(c, co.token, { couponId: FIXED, points: 1234 })).data;
+  assert.equal(q.earnPoints, Math.floor((45000 - 3000 - 1234) / 100));
+});
+
+// ───────── v2 3장 계산 예시 ─────────
+
+test('[v2 3장] 계산 예시 1~5', async () => {
+  const rich = await loggedIn(srv.base, ACCOUNTS.rich); // 50,000P
+  const grant = async (type) => (await tc.post('/test/coupons', { email: ACCOUNTS.rich.email, type, expiresOn: '2027-12-31' })).data.coupon.id;
+  const row = (q) => [q.couponDiscount, q.pointLimit, q.pointsUsed, q.shippingFee, q.total, q.earnPoints];
+  const clearCart = async () => { for (const i of (await rich.get('/api/cart')).data.items) await rich.del(`/api/cart/${i.productId}`); };
+
+  // 1) 합계 40,000 + 정액 쿠폰 + 포인트 전액
+  let cid = await grant('fixed');
+  let co = await prepareCheckout(rich, [[5, 1], [15, 1]]);
+  assert.equal(co.subtotal, 40000);
+  let q = (await quote(rich, co.token, { couponId: cid })).data;
+  q = (await quote(rich, co.token, { couponId: cid, points: q.maxUsablePoints })).data;
+  assert.deepEqual(row(q), [3000, 18500, 18500, 0, 18500, 185]);
+
+  // 2) 합계 39,999 + 정률 쿠폰 + 포인트 전액
+  await clearCart();
+  await tc.post('/test/price', { productId: 5, price: 38999 });
+  cid = await grant('rate');
+  co = await prepareCheckout(rich, [[5, 1], [15, 1]]);
+  assert.equal(co.subtotal, 39999);
+  q = (await quote(rich, co.token, { couponId: cid })).data;
+  q = (await quote(rich, co.token, { couponId: cid, points: q.maxUsablePoints })).data;
+  assert.deepEqual(row(q), [3999, 18000, 18000, 3000, 21000, 180]);
+
+  // 3) 합계 35,000 + 포인트 1,000
+  await clearCart();
+  co = await prepareCheckout(rich, [[17, 1]]);
+  q = (await quote(rich, co.token, { points: 1000 })).data;
+  assert.deepEqual(row(q), [0, 17500, 1000, 3000, 37000, 340]);
+
+  // 4) 합계 60,000 + 정률 쿠폰(최대 할인) + 포인트 전액
+  await clearCart();
+  co = await prepareCheckout(rich, [[1, 5]]);
+  q = (await quote(rich, co.token, { couponId: cid })).data;
+  q = (await quote(rich, co.token, { couponId: cid, points: q.maxUsablePoints })).data;
+  assert.deepEqual(row(q), [5000, 27500, 27500, 0, 27500, 275]);
+
+  // 5) 합계 20,000, 포인트 10,000 입력 후 정액 쿠폰 선택
+  await clearCart();
+  const fid = await grant('fixed');
+  co = await prepareCheckout(rich, [[7, 1], [15, 2]]);
+  q = (await quote(rich, co.token, { points: '10000' })).data;
+  assert.equal(q.pointsError, null);
+  q = (await quote(rich, co.token, { couponId: fid, points: '10000' })).data;
+  assert.deepEqual([q.couponDiscount, q.pointLimit, q.pointsError, q.canOrder], [3000, 8500, '사용 한도 초과', false]);
 });
 
 // ───────── SPEC-SHP ─────────
 
-test('[SPEC-SHP-01] 상품 합계 30,000원 이상 무료, 미만 3,000원, 할인 전 기준', async () => {
+test('[SPEC-SHP-01] 상품 합계 40,000원 이상 무료, 미만 3,000원, 할인 전 기준', async () => {
   const c = await loggedIn(srv.base, ACCOUNTS.normal);
-  let co = await prepareCheckout(c, [[3, 1], [15, 1]]); // 30,000
+  let co = await prepareCheckout(c, [[5, 1], [15, 1]]); // 40,000
   assert.equal(co.shippingFee, 0);
-  const q = (await quote(c, co.token, { couponId: FIXED })).data; // 할인 후 27,000이어도 무료
+  const q = (await quote(c, co.token, { couponId: FIXED })).data; // 할인 후 37,000이어도 무료
   assert.equal(q.shippingFee, 0);
-  assert.equal(q.total, 27000);
+  assert.equal(q.total, 37000);
   await c.del('/api/cart/15');
-  co = (await c.post('/api/checkout')).data; // 29,000
+  co = (await c.post('/api/checkout')).data; // 39,000
   assert.equal(co.shippingFee, 3000);
-  assert.equal(co.total, 32000);
+  assert.equal(co.total, 42000);
+  await c.del('/api/cart/5');
+  co = await prepareCheckout(c, [[3, 1], [15, 1]]); // 30,000: v1.1에서는 무료
+  assert.equal(co.shippingFee, 3000);
 });
 
 test('[SPEC-SHP-02] 무료 배송까지 남은 금액, 무료면 0', async () => {
   const c = await loggedIn(srv.base, ACCOUNTS.normal);
-  let co = await prepareCheckout(c, [[1, 1]]);
-  assert.equal(co.freeShippingRemaining, 18000);
+  let co = await prepareCheckout(c, [[1, 1]]); // 12,000
+  assert.equal(co.freeShippingRemaining, 28000);
   await c.post('/api/cart', { productId: 7, qty: 1 });
   co = (await c.post('/api/checkout')).data; // 30,000
+  assert.equal(co.freeShippingRemaining, 10000);
+  await c.post('/api/cart', { productId: 6, qty: 2 });
+  co = (await c.post('/api/checkout')).data; // 40,000
   assert.equal(co.freeShippingRemaining, 0);
   const js = (await c.get('/app.js')).data;
   assert.match(js, /원 더 담으면 무료 배송/);

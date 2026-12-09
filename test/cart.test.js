@@ -66,7 +66,7 @@ test('[SPEC-CART-05] 상품 합계 = Σ(가격×수량), 무료 배송 안내 �
   const r = await c.get('/api/cart');
   assert.equal(r.data.subtotal, 1000 * 3 + 45000 * 2);
   assert.deepEqual(r.data.items.map((i) => i.lineTotal), [3000, 90000]);
-  assert.equal(r.data.freeShippingNotice, '30,000원 이상 구매 시 무료 배송');
+  assert.equal(r.data.freeShippingNotice, '40,000원 이상 구매 시 무료 배송');
 });
 
 test('[SPEC-CART-06][B-14] 재고가 줄면 "재고 부족", 주문서로 못 넘어감, 수량을 줄여 해소', async () => {

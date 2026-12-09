@@ -20,12 +20,11 @@ export const MSG = {
   CART_OVER: (n) => `담을 수 있는 수량을 넘었습니다 (최대 ${n}개)`,
   CART_KINDS: '장바구니에는 최대 10종류까지 담을 수 있습니다',
   CART_QTY_MIN: '수량은 1개 이상이어야 합니다',
-  FREE_SHIPPING_NOTICE: '30,000원 이상 구매 시 무료 배송',
+  FREE_SHIPPING_NOTICE: '40,000원 이상 구매 시 무료 배송',
   CART_EMPTY: '장바구니가 비어 있습니다',
   CART_SHORTAGE: '재고 부족 상품이 있어 주문서로 넘어갈 수 없습니다',
   STOCK_SHORTAGE: '재고가 부족합니다',
   CART_CHANGED: '장바구니가 변경되었습니다. 다시 확인해 주세요',
-  BOTH_DISCOUNTS: '쿠폰과 포인트는 함께 사용할 수 없습니다',
   COUPON_FAIL: (reason) => `쿠폰을 사용할 수 없습니다 (${reason})`,
   POINT_FAIL: (reason) => `포인트를 사용할 수 없습니다 (${reason})`,
   POINT_MIN: '최소 1,000P',
@@ -53,6 +52,8 @@ export const LIMITS = {
   EARN_PERCENT: 1,
   CONFIRM_AFTER_MS: 168 * 60 * 60 * 1000,
 };
+
+export const SHIPPING = { FREE_MIN: 40000, FEE: 3000 };
 
 const STATUS_LABEL = { paid: '결제 완료', confirmed: '구매 확정', cancelled: '취소됨' };
 
@@ -254,8 +255,10 @@ export function evaluateCoupon(coupon, subtotal, nowMs = clock.now()) {
   return { usable: true, reason: null, discount };
 }
 
-export function pointLimit(subtotal) {
-  return Math.floor((subtotal * LIMITS.POINT_LIMIT_PERCENT) / 100);
+// 포인트 사용 한도. 쿠폰이 먼저 적용되므로 쿠폰 할인 후 금액을 기준으로 한다.
+export function pointLimit(subtotal, couponDiscount = 0) {
+  const pct = LIMITS.POINT_LIMIT_PERCENT;
+  return Math.floor((subtotal * pct) / 100) - Math.floor((couponDiscount * pct) / 100);
 }
 
 // 입력값이 비었거나 0이면 사용하지 않는 것으로 본다.
@@ -269,28 +272,41 @@ export function isPointsProvided(raw) {
   return true;
 }
 
-export function validatePoints(raw, held, subtotal) {
+function parsePoints(raw) {
+  if (typeof raw === 'number') return Number.isInteger(raw) && raw > 0 ? raw : NaN;
+  if (typeof raw === 'string' && /^\d+$/.test(raw.trim())) return Number(raw.trim());
+  return NaN;
+}
+
+// limit: 이 주문에 쓸 수 있는 포인트 한도(pointLimit 결과)
+export function validatePoints(raw, held, limit) {
   if (!isPointsProvided(raw)) return { points: 0, error: null };
-  let n;
-  if (typeof raw === 'number') n = Number.isInteger(raw) && raw > 0 ? raw : NaN;
-  else if (typeof raw === 'string' && /^\d+$/.test(raw.trim())) n = Number(raw.trim());
-  else n = NaN;
+  const n = parsePoints(raw);
   if (Number.isNaN(n) || n < LIMITS.POINT_MIN) return { points: 0, error: MSG.POINT_MIN };
+  if (n > limit) return { points: 0, error: MSG.POINT_OVER_LIMIT };
   if (n > held) return { points: 0, error: MSG.POINT_OVER_HELD };
-  if (n > pointLimit(subtotal)) return { points: 0, error: MSG.POINT_OVER_LIMIT };
   return { points: n, error: null };
 }
 
+export function shippingFeeFor(subtotal) {
+  return subtotal >= SHIPPING.FREE_MIN ? 0 : SHIPPING.FEE;
+}
+
+function earnFor(amount) {
+  return Math.floor((amount * LIMITS.EARN_PERCENT) / 100);
+}
+
+// 적용 순서: 쿠폰 → 포인트. 배송비 기준은 할인 전 상품 합계다.
 export function computeAmounts(subtotal, couponDiscount, pointsUsed) {
-  const shippingFee = subtotal >= LIMITS.FREE_SHIPPING_MIN ? 0 : LIMITS.SHIPPING_FEE;
-  const discounted = subtotal - couponDiscount - pointsUsed;
+  const shippingFee = shippingFeeFor(subtotal);
+  const afterCoupon = subtotal - couponDiscount;
   return {
     subtotal,
     couponDiscount,
     pointsUsed,
     shippingFee,
-    total: discounted + shippingFee,
-    earnPoints: Math.floor((discounted * LIMITS.EARN_PERCENT) / 100),
+    total: afterCoupon - pointsUsed + shippingFee,
+    earnPoints: earnFor(afterCoupon) - earnFor(pointsUsed),
     freeShippingRemaining: Math.max(0, LIMITS.FREE_SHIPPING_MIN - subtotal),
   };
 }
@@ -350,41 +366,34 @@ export function quote(userId, token, { couponId, points } = {}) {
   const coupons = heldCoupons(userId).map((c) => couponView(c, evaluateCoupon(c, subtotal, nowMs)));
 
   const cid = normalizeCouponId(couponId);
-  const pointsProvided = isPointsProvided(points);
-  let error = null;
   let couponDiscount = 0;
   let couponError = null;
-  let pointsUsed = 0;
-  let pointsError = null;
 
-  if (cid !== null && pointsProvided) {
-    error = MSG.BOTH_DISCOUNTS;
-  } else {
-    if (cid !== null) {
-      const c = coupons.find((x) => x.id === cid);
-      if (!c) couponError = MSG.COUPON_NOT_OWNED;
-      else if (!c.usable) couponError = c.reason;
-      else couponDiscount = c.discount;
-    }
-    const pv = validatePoints(points, user.points, subtotal);
-    pointsUsed = pv.points;
-    pointsError = pv.error;
+  // 1) 쿠폰
+  if (cid !== null) {
+    const c = coupons.find((x) => x.id === cid);
+    if (!c) couponError = MSG.COUPON_NOT_OWNED;
+    else if (!c.usable) couponError = c.reason;
+    else couponDiscount = c.discount;
   }
 
-  const amounts = computeAmounts(subtotal, couponDiscount, pointsUsed);
+  // 2) 포인트: 한도는 쿠폰 할인 후 금액 기준
+  const limit = pointLimit(subtotal, couponDiscount);
+  const pv = validatePoints(points, user.points, limit);
+
+  const amounts = computeAmounts(subtotal, couponDiscount, pv.points);
   return {
     items,
     coupons,
     selectedCouponId: cid !== null && !Number.isNaN(cid) ? cid : null,
     heldPoints: user.points,
-    pointLimit: pointLimit(subtotal),
-    maxUsablePoints: Math.min(user.points, pointLimit(subtotal)),
+    pointLimit: limit,
+    maxUsablePoints: Math.min(user.points, limit),
     pointMin: LIMITS.POINT_MIN,
     ...amounts,
     couponError,
-    pointsError,
-    error,
-    canOrder: !error && !couponError && !pointsError,
+    pointsError: pv.error,
+    canOrder: !couponError && !pv.error,
   };
 }
 
@@ -403,7 +412,6 @@ export function placeOrder(userId, { token, couponId, points } = {}) {
   if (co.orderNo) return { order: orderDetail(userId, co.orderNo), duplicate: true };
 
   const cid = normalizeCouponId(couponId);
-  if (cid !== null && isPointsProvided(points)) throw new ShopError(400, MSG.BOTH_DISCOUNTS, 'BOTH_DISCOUNTS');
 
   // 1) 장바구니 변경
   const current = cartSnapshot(userId);
@@ -428,7 +436,7 @@ export function placeOrder(userId, { token, couponId, points } = {}) {
   }
 
   // 4) 포인트
-  const pv = validatePoints(points, user.points, subtotal);
+  const pv = validatePoints(points, user.points, pointLimit(subtotal));
   if (pv.error) throw new ShopError(400, MSG.POINT_FAIL(pv.error), 'POINTS_INVALID');
 
   // 반영
@@ -528,6 +536,16 @@ export function orderDetail(userId, orderNo) {
   };
 }
 
+// 주문에 쓴 쿠폰과 포인트를 되돌린다.
+function restoreDiscounts(o, user) {
+  if (o.coupon) {
+    const c = state.coupons.find((x) => x.id === o.coupon.id);
+    if (c) c.usedOrderNo = null;
+    return;
+  }
+  user.points += o.pointsUsed;
+}
+
 export function cancelOrder(userId, orderNo) {
   const o = findOrder(userId, orderNo);
   if (o.status === 'cancelled') throw new ShopError(409, MSG.CANCEL_ALREADY, 'CANCEL_ALREADY');
@@ -537,12 +555,7 @@ export function cancelOrder(userId, orderNo) {
     const p = state.products.find((x) => x.id === i.productId);
     if (p) p.stock += i.qty;
   }
-  if (o.coupon) {
-    const c = state.coupons.find((x) => x.id === o.coupon.id);
-    if (c) c.usedOrderNo = null;
-  }
-  const user = getUser(userId);
-  user.points += o.pointsUsed;
+  restoreDiscounts(o, getUser(userId));
   o.status = 'cancelled';
   o.cancelledAt = clock.now();
   return orderDetail(userId, orderNo);

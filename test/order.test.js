@@ -15,13 +15,15 @@ const stockOf = async (id) => (await tc.get(`/api/products/${id}`)).data.stock;
 
 test('[SPEC-ORD-01] 주문서는 금액 항목을 모두 주고, 선택을 바꾸면 다시 계산한다', async () => {
   const c = await loggedIn(srv.base, ACCOUNTS.normal);
-  const co = await prepareCheckout(c, [[1, 1], [7, 1]]); // 30,000
+  const co = await prepareCheckout(c, [[1, 1], [7, 1]]); // 30,000 (배송비 3,000)
   for (const k of ['subtotal', 'couponDiscount', 'pointsUsed', 'shippingFee', 'total', 'earnPoints']) assert.equal(typeof co[k], 'number', k);
-  assert.deepEqual([co.subtotal, co.couponDiscount, co.pointsUsed, co.shippingFee, co.total, co.earnPoints], [30000, 0, 0, 0, 30000, 300]);
+  assert.deepEqual([co.subtotal, co.couponDiscount, co.pointsUsed, co.shippingFee, co.total, co.earnPoints], [30000, 0, 0, 3000, 33000, 300]);
   const q1 = (await c.post('/api/checkout/quote', { token: co.token, couponId: 2 })).data;
-  assert.deepEqual([q1.couponDiscount, q1.total, q1.earnPoints], [3000, 27000, 270]);
+  assert.deepEqual([q1.couponDiscount, q1.total, q1.earnPoints], [3000, 30000, 270]);
   const q2 = (await c.post('/api/checkout/quote', { token: co.token, points: 2500 })).data;
-  assert.deepEqual([q2.couponDiscount, q2.pointsUsed, q2.total, q2.earnPoints], [0, 2500, 27500, 275]);
+  assert.deepEqual([q2.couponDiscount, q2.pointsUsed, q2.total, q2.earnPoints], [0, 2500, 30500, 275]);
+  const q3 = (await c.post('/api/checkout/quote', { token: co.token, couponId: 2, points: 2500 })).data;
+  assert.deepEqual([q3.couponDiscount, q3.pointsUsed, q3.total, q3.earnPoints], [3000, 2500, 27500, 245]);
 });
 
 test('[SPEC-ORD-02] 재고가 모자라면 "재고가 부족합니다"', async () => {
@@ -238,6 +240,20 @@ test('[SPEC-CNL-02] 취소하면 재고·쿠폰·포인트가 함께 복원된�
   await c.post(`/api/orders/${o2.orderNo}/cancel`);
   assert.equal((await c.get('/api/me')).data.points, 5000);
   assert.equal(await stockOf(2), 20);
+});
+
+test('[v2 SPEC-CNL-02·04] 쿠폰과 포인트를 함께 쓴 주문은 둘 다 보여 주고 둘 다 복원한다', async () => {
+  const c = await loggedIn(srv.base, ACCOUNTS.normal); // 5,000P
+  const o = (await c.post('/api/orders', { token: (await prepareCheckout(c, [[2, 1]])).token, couponId: FIXED, points: 2000 })).data.order;
+  assert.deepEqual([o.couponDiscount, o.pointsUsed, o.total], [3000, 2000, 40000]);
+  const pv = (await c.get(`/api/orders/${o.orderNo}`)).data.cancelPreview;
+  assert.deepEqual({ name: pv.coupon.name, points: pv.points }, { name: '정액 쿠폰', points: 2000 });
+  let me = (await c.get('/api/me')).data;
+  assert.equal(me.points, 3000);
+  await c.post(`/api/orders/${o.orderNo}/cancel`);
+  me = (await c.get('/api/me')).data;
+  assert.equal(me.points, 5000);
+  assert.ok(me.coupons.some((k) => k.id === FIXED));
 });
 
 test('[SPEC-CNL-03] 취소된 주문은 다시 취소할 수 없고, 연달아 눌러도 한 번만 처리', async () => {
