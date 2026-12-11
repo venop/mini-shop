@@ -3,7 +3,7 @@
 QA 회귀 범위 선정 실습(ai-qa-regression)의 테스트 대상으로 AI 빌더 세션이 만든 작은 쇼핑몰 웹 서비스.
 
 > [!WARNING]
-> **v2에는 회귀 테스트 실습을 위해 의도적으로 심은 버그 6개가 있다.** 목록과 채점은 ai-qa-regression의 `docs/scoring/`에 있다. (QA 저장소 공개 후 추가)
+> **v2에는 회귀 테스트 실습을 위해 의도적으로 심은 버그 6개가 있다.** 목록과 채점은 [ai-qa-regression](https://github.com/venop/ai-qa-regression)의 [`docs/scoring/`](https://github.com/venop/ai-qa-regression/tree/main/docs/scoring)에 있다.
 
 ## 태그
 
